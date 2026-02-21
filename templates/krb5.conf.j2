@@ -1,0 +1,27 @@
+# {{ ansible_managed }}
+
+[logging]
+ default = FILE:/var/log/krb5libs.log
+ kdc = FILE:/var/log/krb5kdc.log
+ admin_server = FILE:/var/log/kadmind.log
+
+[libdefaults]
+ dns_lookup_realm = true
+ dns_lookup_kdc = true
+ ticket_lifetime = 24h
+ renew_lifetime = 7d
+ forwardable = true
+ rdns = false
+ pkinit_anchors = FILE:{{ linux_joindomain_krb5_pkinit_anchors }}
+ default_realm = {{ linux_joindomain_domain_realm }}
+ default_ccache_name = KEYRING:persistent:%{uid}
+
+[realms]
+{{ linux_joindomain_domain_realm }} = {
+  kdc = {{ linux_joindomain_domain_controller | default(linux_joindomain_domain_name, true) }}
+  admin_server = {{ linux_joindomain_domain_controller | default(linux_joindomain_domain_name, true) }}
+}
+
+[domain_realm]
+ .{{ linux_joindomain_domain_name }} = {{ linux_joindomain_domain_realm }}
+ {{ linux_joindomain_domain_name }} = {{ linux_joindomain_domain_realm }}

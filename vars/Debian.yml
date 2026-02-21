@@ -1,0 +1,40 @@
+---
+# Variables specific to Debian family (Debian, Ubuntu)
+
+# Package names
+linux_joindomain_packages:
+  - realmd
+  - sssd
+  - sssd-tools
+  - sssd-ad
+  - adcli
+  - krb5-user
+  - samba-common-bin
+  - packagekit
+  - libnss-sss
+  - libpam-sss
+  - libpam-modules
+  - python3-pexpect
+
+# Services
+linux_joindomain_services:
+  - sssd
+  - realmd
+
+# Configuration files
+linux_joindomain_krb5_conf_path: "/etc/krb5.conf"
+linux_joindomain_sssd_conf_path: "/etc/sssd/sssd.conf"
+linux_joindomain_nsswitch_conf_path: "/etc/nsswitch.conf"
+linux_joindomain_pam_common_session_path: "/etc/pam.d/common-session"
+
+# Commands
+linux_joindomain_realm_discover_cmd: "realm discover"
+linux_joindomain_realm_join_cmd: "realm join"
+
+# Kerberos CA bundle path
+linux_joindomain_krb5_pkinit_anchors: "/etc/ssl/certs/ca-certificates.crt"
+
+# Additional packages for Ubuntu/Debian specific functionality
+linux_joindomain_additional_packages:
+  - libsss-sudo
+  - sssd-dbus

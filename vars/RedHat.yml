@@ -1,0 +1,42 @@
+---
+# Variables specific to RedHat family (RHEL, CentOS, AlmaLinux, Oracle Linux)
+
+# Package names
+linux_joindomain_packages:
+  - realmd
+  - sssd
+  - sssd-tools
+  - sssd-ad
+  - adcli
+  - krb5-workstation
+  - samba-common-tools
+  - oddjob
+  - oddjob-mkhomedir
+  - python3-pexpect
+  - python3-libselinux
+
+# Services
+linux_joindomain_services:
+  - sssd
+  - realmd
+  - oddjobd
+
+# Configuration files
+linux_joindomain_krb5_conf_path: "/etc/krb5.conf"
+linux_joindomain_sssd_conf_path: "/etc/sssd/sssd.conf"
+linux_joindomain_nsswitch_conf_path: "/etc/nsswitch.conf"
+linux_joindomain_pam_system_auth_path: "/etc/pam.d/system-auth"
+linux_joindomain_pam_password_auth_path: "/etc/pam.d/password-auth"
+
+# Commands
+linux_joindomain_realm_discover_cmd: "realm discover"
+linux_joindomain_realm_join_cmd: "realm join"
+
+# Repos to enable when linux_joindomain_dnf_disable_extra_repos is true
+# Override this list with your organization's repo IDs
+linux_joindomain_dnf_enabled_repos:
+  - baseos
+  - appstream
+
+# Kerberos CA bundle path
+linux_joindomain_krb5_pkinit_anchors: "/etc/pki/tls/certs/ca-bundle.crt"

@@ -1,0 +1,234 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: true
+  tasks:
+    # =========================================================
+    # krb5.conf verification
+    # =========================================================
+    - name: Stat krb5.conf
+      ansible.builtin.stat:
+        path: /etc/krb5.conf
+      register: krb5_stat
+
+    - name: Assert krb5.conf exists with correct permissions
+      ansible.builtin.assert:
+        that:
+          - krb5_stat.stat.exists
+          - krb5_stat.stat.mode == '0644'
+        fail_msg: "krb5.conf missing or has wrong permissions"
+
+    - name: Read krb5.conf content
+      ansible.builtin.slurp:
+        src: /etc/krb5.conf
+      register: krb5_content
+
+    - name: Decode krb5.conf content
+      ansible.builtin.set_fact:
+        krb5_text: "{{ krb5_content.content | b64decode }}"
+
+    - name: Assert krb5.conf contains required sections and values
+      ansible.builtin.assert:
+        that:
+          - "'Ansible managed' in krb5_text"
+          - "'TEST.EXAMPLE.COM' in krb5_text"
+          - "'[libdefaults]' in krb5_text"
+          - "'[realms]' in krb5_text"
+          - "'[domain_realm]' in krb5_text"
+          - "'default_realm = TEST.EXAMPLE.COM' in krb5_text"
+          - "'test.example.com' in krb5_text"
+        fail_msg: "krb5.conf is missing required content"
+
+    - name: Assert krb5.conf has correct CA path (RedHat)
+      ansible.builtin.assert:
+        that:
+          - "'/etc/pki/tls/certs/ca-bundle.crt' in krb5_text"
+        fail_msg: "krb5.conf has wrong pkinit_anchors path for RedHat"
+      when: ansible_os_family == 'RedHat'
+
+    - name: Assert krb5.conf has correct CA path (Debian)
+      ansible.builtin.assert:
+        that:
+          - "'/etc/ssl/certs/ca-certificates.crt' in krb5_text"
+        fail_msg: "krb5.conf has wrong pkinit_anchors path for Debian"
+      when: ansible_os_family == 'Debian'
+
+    # =========================================================
+    # sssd.conf verification
+    # =========================================================
+    - name: Stat sssd.conf
+      ansible.builtin.stat:
+        path: /etc/sssd/sssd.conf
+      register: sssd_stat
+
+    - name: Assert sssd.conf exists with correct permissions and ownership
+      ansible.builtin.assert:
+        that:
+          - sssd_stat.stat.exists
+          - sssd_stat.stat.mode == '0600'
+          - sssd_stat.stat.pw_name == 'root'
+          - sssd_stat.stat.gr_name == 'root'
+        fail_msg: "sssd.conf missing, wrong permissions, or wrong ownership"
+
+    - name: Read sssd.conf content
+      ansible.builtin.slurp:
+        src: /etc/sssd/sssd.conf
+      register: sssd_content
+
+    - name: Decode sssd.conf content
+      ansible.builtin.set_fact:
+        sssd_text: "{{ sssd_content.content | b64decode }}"
+
+    - name: Assert sssd.conf contains required sections and values
+      ansible.builtin.assert:
+        that:
+          - "'Ansible managed' in sssd_text"
+          - "'[sssd]' in sssd_text"
+          - "'domains = test.example.com' in sssd_text"
+          - "'[domain/test.example.com]' in sssd_text"
+          - "'id_provider = ad' in sssd_text"
+          - "'dyndns_update = true' in sssd_text"
+          - "'1.2.840.113556.1.4.1941' in sssd_text"
+          - "'krb5_realm = TEST.EXAMPLE.COM' in sssd_text"
+          - "'altSecurityIdentities' in sssd_text"
+        fail_msg: "sssd.conf is missing required content"
+
+    # =========================================================
+    # sudoers verification
+    # =========================================================
+    - name: Stat sudoers file
+      ansible.builtin.stat:
+        path: /etc/sudoers.d/admins
+      register: sudoers_stat
+
+    - name: Assert sudoers file exists with correct permissions
+      ansible.builtin.assert:
+        that:
+          - sudoers_stat.stat.exists
+          - sudoers_stat.stat.mode == '0440'
+        fail_msg: "sudoers file missing or has wrong permissions"
+
+    - name: Validate sudoers file syntax with visudo
+      ansible.builtin.command: visudo -cf /etc/sudoers.d/admins
+      register: visudo_result
+      changed_when: false
+
+    - name: Assert sudoers validates successfully
+      ansible.builtin.assert:
+        that:
+          - visudo_result.rc == 0
+        fail_msg: "sudoers file failed visudo validation"
+
+    - name: Read sudoers content
+      ansible.builtin.slurp:
+        src: /etc/sudoers.d/admins
+      register: sudoers_content
+
+    - name: Decode sudoers content
+      ansible.builtin.set_fact:
+        sudoers_text: "{{ sudoers_content.content | b64decode }}"
+
+    - name: Assert sudoers contains required entries
+      ansible.builtin.assert:
+        that:
+          - "'Ansible managed' in sudoers_text"
+          - "'%linux_admins' in sudoers_text"
+          - "'%linux_security_admins' in sudoers_text"
+          - "'local ALL=(ALL) ALL' in sudoers_text"
+        fail_msg: "sudoers file is missing required entries"
+
+    - name: Assert sudoers contains host-specific group
+      ansible.builtin.assert:
+        that:
+          - "('%linux_' + (inventory_hostname | lower) + '_admins') in sudoers_text"
+        fail_msg: "sudoers file missing host-specific group entry"
+
+    # =========================================================
+    # nsswitch.conf verification
+    # =========================================================
+    - name: Read nsswitch.conf content
+      ansible.builtin.slurp:
+        src: /etc/nsswitch.conf
+      register: nsswitch_content
+
+    - name: Decode nsswitch.conf content
+      ansible.builtin.set_fact:
+        nsswitch_text: "{{ nsswitch_content.content | b64decode }}"
+
+    - name: Assert nsswitch.conf has SSS entries
+      ansible.builtin.assert:
+        that:
+          - "'passwd:     files sss' in nsswitch_text"
+          - "'group:      files sss' in nsswitch_text"
+          - "'shadow:     files sss' in nsswitch_text"
+          - "'sudoers:    files sss' in nsswitch_text"
+        fail_msg: "nsswitch.conf missing SSS entries"
+
+    # =========================================================
+    # Service state verification
+    # =========================================================
+    - name: Check sssd service status
+      ansible.builtin.systemd:
+        name: sssd
+      register: sssd_service
+
+    - name: Assert sssd service is enabled
+      ansible.builtin.assert:
+        that:
+          - sssd_service.status.UnitFileState == 'enabled'
+        fail_msg: "sssd service is not enabled"
+
+    - name: Check oddjobd service status (RHEL)
+      ansible.builtin.systemd:
+        name: oddjobd
+      register: oddjobd_service
+      when: ansible_os_family == 'RedHat'
+
+    - name: Assert oddjobd service is enabled (RHEL)
+      ansible.builtin.assert:
+        that:
+          - oddjobd_service.status.UnitFileState == 'enabled'
+        fail_msg: "oddjobd service is not enabled (RHEL)"
+      when: ansible_os_family == 'RedHat'
+
+    # =========================================================
+    # PAM configuration verification
+    # =========================================================
+    - name: Read PAM system-auth (RHEL)
+      ansible.builtin.slurp:
+        src: /etc/pam.d/system-auth
+      register: pam_system_auth
+      when: ansible_os_family == 'RedHat'
+
+    - name: Assert PAM system-auth has mkhomedir (RHEL)
+      ansible.builtin.assert:
+        that:
+          - "'pam_oddjob_mkhomedir.so' in (pam_system_auth.content | b64decode)"
+        fail_msg: "PAM system-auth missing pam_oddjob_mkhomedir.so"
+      when: ansible_os_family == 'RedHat'
+
+    - name: Read PAM password-auth (RHEL)
+      ansible.builtin.slurp:
+        src: /etc/pam.d/password-auth
+      register: pam_password_auth
+      when: ansible_os_family == 'RedHat'
+
+    - name: Assert PAM password-auth has mkhomedir (RHEL)
+      ansible.builtin.assert:
+        that:
+          - "'pam_oddjob_mkhomedir.so' in (pam_password_auth.content | b64decode)"
+        fail_msg: "PAM password-auth missing pam_oddjob_mkhomedir.so"
+      when: ansible_os_family == 'RedHat'
+
+    - name: Read PAM common-session (Debian)
+      ansible.builtin.slurp:
+        src: /etc/pam.d/common-session
+      register: pam_common_session
+      when: ansible_os_family == 'Debian'
+
+    - name: Assert PAM common-session has mkhomedir (Debian)
+      ansible.builtin.assert:
+        that:
+          - "'pam_mkhomedir.so' in (pam_common_session.content | b64decode)"
+        fail_msg: "PAM common-session missing pam_mkhomedir.so"
+      when: ansible_os_family == 'Debian'

@@ -1,0 +1,86 @@
+---
+# Default variables for linux_joindomain role
+
+# Domain configuration
+linux_joindomain_domain_name: "example.com"
+linux_joindomain_domain_realm: "{{ linux_joindomain_domain_name | upper }}"
+linux_joindomain_domain_controller: ""
+
+# AD credentials (should be provided via vault or external vars)
+linux_joindomain_username: ""
+linux_joindomain_password: ""
+linux_joindomain_ad_manage_user: ""
+linux_joindomain_ad_manage_password: ""
+
+# SSSD configuration
+linux_joindomain_sssd_config_file_version: 2
+linux_joindomain_sssd_services: "nss, pam, ssh"
+linux_joindomain_sssd_default_shell: "/bin/bash"
+linux_joindomain_sssd_fallback_homedir: "/home/%u"
+linux_joindomain_sssd_use_fully_qualified_names: false
+linux_joindomain_sssd_ldap_id_mapping: true
+linux_joindomain_sssd_cache_credentials: true
+linux_joindomain_sssd_krb5_store_password_if_offline: true
+linux_joindomain_sssd_ldap_user_extra_attrs: "altSecurityIdentities"
+linux_joindomain_sssd_ldap_user_ssh_public_key: "altSecurityIdentities"
+linux_joindomain_sssd_ldap_user_uid_number: "uidNumber"
+linux_joindomain_sssd_ldap_user_gid_number: "gidNumber"
+linux_joindomain_sssd_ldap_group_gid_number: "gidNumber"
+linux_joindomain_sssd_ldap_group_search_base: "OU=Groups,DC=example,DC=com"
+linux_joindomain_sssd_ldap_group_nesting_level: 3
+linux_joindomain_sssd_dyndns_update: true
+linux_joindomain_sssd_dyndns_refresh_interval: 43200
+linux_joindomain_sssd_dyndns_update_ptr: true
+linux_joindomain_sssd_dyndns_ttl: 900
+linux_joindomain_sssd_entry_cache_timeout: 8640
+linux_joindomain_sssd_offline_credentials_expiration: 1
+
+# Network configuration
+linux_joindomain_configure_dns: false
+linux_joindomain_network_interface: "{{ ansible_facts['default_ipv4']['interface'] | default('eth0') }}"
+linux_joindomain_dns_search_domains:
+  - "{{ linux_joindomain_domain_name }}"
+
+# LDAP configuration
+linux_joindomain_ldap_base_dn: "DC=example,DC=com"
+linux_joindomain_ldap_groups_ou: "OU=Groups"
+linux_joindomain_allowed_ad_groups:
+  - "LINUX_ADMINS"
+  - "LINUX_SECURITY_ADMINS"
+  - "LINUX_{{ inventory_hostname }}_ADMINS"
+
+# Backup configuration
+linux_joindomain_backup_configs: true
+linux_joindomain_backup_dir: "/root/ad_join_backup_{{ ansible_facts['date_time']['epoch'] }}"
+
+# Repository management during package installation (RedHat only)
+# When true, disables all repos except those in linux_joindomain_dnf_enabled_repos
+# to prevent broken external repositories from interfering with installation
+linux_joindomain_dnf_disable_extra_repos: false
+
+# Reboot after join
+linux_joindomain_reboot_after_join: false
+
+# Sudoers configuration
+linux_joindomain_configure_sudoers: true
+linux_joindomain_sudoers_file: "/etc/sudoers.d/admins"
+linux_joindomain_sudoers_entries:
+  - "%linux_security_admins ALL=(ALL) ALL"
+  - "%linux_admins ALL=(ALL) NOPASSWD: ALL"
+  - "local ALL=(ALL) ALL"
+  - "%linux_{{ inventory_hostname | lower }}_admins ALL=(ALL) ALL"
+
+linux_joindomain_target_ou: "OU=Linux,OU=Servers,DC=example,DC=com"
+linux_joindomain_ldap_path: "OU=Groups,DC=example,DC=com"
+linux_joindomain_ldap_group_name: "LINUX_{{ ansible_facts['hostname'] | lower }}_ADMINS"
+linux_joindomain_ldap_group_owner: "AD Administrator"
+linux_joindomain_ldap_group_description: "Administrators of server {{ ansible_facts['hostname'] | lower }} ({{ linux_joindomain_ldap_group_owner }})"
+linux_joindomain_ad_manage_node: ""
+
+# Reboot-only access group configuration
+linux_joindomain_configure_reboot_group: true
+linux_joindomain_reboot_group_name: "LINUX_{{ inventory_hostname }}_REBOOT"
+linux_joindomain_reboot_group_owner: "{{ linux_joindomain_ldap_group_owner }}"
+linux_joindomain_reboot_group_description: "Users allowed to reboot server {{ inventory_hostname }} ({{ linux_joindomain_reboot_group_owner }})"
+linux_joindomain_reboot_allowed_commands:
+  - "/usr/sbin/reboot"

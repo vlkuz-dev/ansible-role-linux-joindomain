@@ -1,0 +1,72 @@
+---
+- name: Prepare
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: Create mock realm command
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/realm
+        content: |
+          #!/bin/bash
+          case "$1" in
+            list)
+              # Return empty output (not joined to any domain)
+              exit 0
+              ;;
+            discover)
+              echo "  type: kerberos"
+              echo "  realm-name: TEST.EXAMPLE.COM"
+              echo "  domain-name: test.example.com"
+              exit 0
+              ;;
+            join)
+              exit 0
+              ;;
+            *)
+              exit 0
+              ;;
+          esac
+        mode: "0755"
+
+    - name: Create fake systemd service units for testing
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item }}.service"
+        content: |
+          [Unit]
+          Description=Mock {{ item }} for Molecule testing
+
+          [Service]
+          Type=oneshot
+          ExecStart=/bin/true
+          RemainAfterExit=yes
+
+          [Install]
+          WantedBy=multi-user.target
+        mode: "0644"
+      loop:
+        - sssd
+        - realmd
+        - oddjobd
+
+    - name: Reload systemd after creating mock units
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Preseed krb5 debconf to avoid interactive prompts (Debian)
+      ansible.builtin.debconf:
+        name: krb5-config
+        question: "{{ item.question }}"
+        value: "{{ item.value }}"
+        vtype: string
+      loop:
+        - {question: "krb5-config/default_realm", value: "TEST.EXAMPLE.COM"}
+        - {question: "krb5-config/add_servers_realm", value: "TEST.EXAMPLE.COM"}
+        - {question: "krb5-config/kerberos_servers", value: "test.example.com"}
+        - {question: "krb5-config/admin_server", value: "test.example.com"}
+      when: ansible_os_family == 'Debian'
+
+    - name: Create /etc/sssd directory
+      ansible.builtin.file:
+        path: /etc/sssd
+        state: directory
+        mode: "0711"

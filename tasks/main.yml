@@ -1,0 +1,440 @@
+---
+# Main tasks for linux_joindomain role
+
+- name: Validate required variables
+  ansible.builtin.assert:
+    that:
+      - linux_joindomain_domain_name is defined
+      - linux_joindomain_domain_name | length > 0
+      - linux_joindomain_username is defined
+      - linux_joindomain_username | length > 0
+      - linux_joindomain_password is defined
+      - linux_joindomain_password | length > 0
+      - >-
+        (not linux_joindomain_configure_reboot_group | bool) or
+        (linux_joindomain_ad_manage_user | length > 0 and
+         linux_joindomain_ad_manage_password | length > 0)
+    fail_msg: |
+      Required variables not set.
+      - Domain join: linux_joindomain_domain_name, linux_joindomain_username, linux_joindomain_password
+      - Reboot group (when enabled): linux_joindomain_ad_manage_user, linux_joindomain_ad_manage_password
+    success_msg: "All required variables are set"
+  tags:
+    - always
+    - validate
+
+- name: Include OS-specific variables
+  ansible.builtin.include_vars: "{{ ansible_facts['os_family'] }}.yml"
+  tags:
+    - always
+
+- name: Add Reboot group to allowed AD groups (if enabled)
+  ansible.builtin.set_fact:
+    linux_joindomain_allowed_ad_groups: "{{ linux_joindomain_allowed_ad_groups + [linux_joindomain_reboot_group_name] }}"
+  when: linux_joindomain_configure_reboot_group | bool
+  tags:
+    - always
+    - reboot_group
+
+- name: Create backup directory
+  ansible.builtin.file:
+    path: "{{ linux_joindomain_backup_dir }}"
+    state: directory
+    mode: "0700"
+  when: linux_joindomain_backup_configs | bool
+  tags:
+    - configure
+    - backup
+
+- name: Check if config files exist
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ linux_joindomain_krb5_conf_path }}"
+    - "{{ linux_joindomain_sssd_conf_path }}"
+    - "{{ linux_joindomain_nsswitch_conf_path }}"
+  register: config_files
+  tags:
+    - configure
+    - backup
+
+- name: Backup existing configuration files
+  ansible.builtin.copy:
+    src: "{{ item.stat.path }}"
+    dest: "{{ linux_joindomain_backup_dir }}/{{ item.stat.path | basename }}.backup"
+    remote_src: yes
+    mode: preserve
+  loop: "{{ config_files.results }}"
+  when: item.stat.exists and linux_joindomain_backup_configs | bool
+  tags:
+    - configure
+    - backup
+
+- name: Update package cache (Debian/Ubuntu)
+  ansible.builtin.apt:
+    update_cache: yes
+    cache_valid_time: 3600
+  when: ansible_facts['os_family'] == "Debian"
+  tags:
+    - install
+    - packages
+
+- name: Install required packages (RedHat - restricted repos)
+  ansible.builtin.dnf:
+    name: "{{ linux_joindomain_packages }}"
+    state: present
+    disablerepo: "*"
+    enablerepo: "{{ linux_joindomain_dnf_enabled_repos | join(',') }}"
+  when:
+    - ansible_facts['os_family'] == "RedHat"
+    - linux_joindomain_dnf_disable_extra_repos | bool
+  tags:
+    - install
+    - packages
+
+- name: Install required packages (RedHat)
+  ansible.builtin.dnf:
+    name: "{{ linux_joindomain_packages }}"
+    state: present
+  when:
+    - ansible_facts['os_family'] == "RedHat"
+    - not (linux_joindomain_dnf_disable_extra_repos | bool)
+  tags:
+    - install
+    - packages
+
+- name: Install required packages (Debian)
+  ansible.builtin.apt:
+    name: "{{ linux_joindomain_packages }}"
+    state: present
+  when: ansible_facts['os_family'] == "Debian"
+  tags:
+    - install
+    - packages
+
+- name: Install additional packages (Debian)
+  ansible.builtin.apt:
+    name: "{{ linux_joindomain_additional_packages }}"
+    state: present
+  when: ansible_facts['os_family'] == "Debian"
+  tags:
+    - install
+    - packages
+
+- name: Stop and disable conflicting services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: no
+  loop:
+    - nscd
+  register: stop_conflicts
+  failed_when:
+    - stop_conflicts is failed
+    - "'could not find' not in (stop_conflicts.msg | default('') | lower)"
+    - "'not found' not in (stop_conflicts.msg | default('') | lower)"
+  tags:
+    - configure
+    - services
+
+- name: Configure Kerberos
+  ansible.builtin.template:
+    src: krb5.conf.j2
+    dest: "{{ linux_joindomain_krb5_conf_path }}"
+    backup: yes
+    mode: "0644"
+  notify: restart sssd
+  tags:
+    - configure
+    - kerberos
+
+- name: Check if already joined to domain
+  ansible.builtin.command: realm list
+  register: realm_status
+  changed_when: false
+  failed_when: false
+  tags:
+    - join
+    - always
+
+- name: Discover domain
+  ansible.builtin.command: "{{ linux_joindomain_realm_discover_cmd }} {{ linux_joindomain_domain_name }}"
+  register: realm_discover
+  changed_when: "'Successfully discovered' in realm_discover.stdout"
+  failed_when: realm_discover.rc != 0
+  when: linux_joindomain_domain_name not in realm_status.stdout
+  notify: restart sssd
+  tags:
+    - join
+    - configure
+
+- name: Configure network interface
+  community.general.nmcli:
+    conn_name: "{{ linux_joindomain_network_interface }}"
+    type: ethernet
+    dns4_search: "{{ linux_joindomain_dns_search_domains }}"
+    state: present
+    autoconnect: yes
+  when: linux_joindomain_configure_dns | bool
+  tags:
+    - configure
+    - network
+
+- name: Join domain
+  when:
+    - linux_joindomain_domain_name not in realm_status.stdout
+    - linux_joindomain_username != ""
+    - linux_joindomain_password != ""
+  tags:
+    - join
+  block:
+    - name: Execute domain join
+      vars:
+        ansible_python_interpreter: /usr/bin/python3
+      ansible.builtin.expect:
+        command: "{{ linux_joindomain_realm_join_cmd }} --user={{ linux_joindomain_username }} {{ linux_joindomain_domain_name }} --computer-ou={{ linux_joindomain_target_ou }}"
+        responses:
+          "Password for *": "{{ linux_joindomain_password }}"
+      register: join_result
+      no_log: true
+  rescue:
+    - name: Gather domain join diagnostics
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - "realm list"
+        - "host {{ linux_joindomain_domain_name }}"
+      register: domain_join_diag
+      failed_when: false
+      changed_when: false
+    - name: Display domain join diagnostics
+      ansible.builtin.debug:
+        msg: "Domain join failed. Diagnostics: {{ domain_join_diag.results | map(attribute='stdout') | list }}"
+    - name: Fail with helpful message
+      ansible.builtin.fail:
+        msg: "Domain join failed. Check credentials, network connectivity, and DNS resolution for {{ linux_joindomain_domain_name }}."
+
+- name: Configure SSSD
+  ansible.builtin.template:
+    src: sssd.conf.j2
+    dest: "{{ linux_joindomain_sssd_conf_path }}"
+    mode: "0600"
+    owner: root
+    group: root
+  notify: restart sssd
+  tags:
+    - configure
+    - sssd
+
+- name: Disable SELinux (RHEL family)
+  when:
+    - ansible_facts['os_family'] == "RedHat"
+  tags:
+    - configure
+    - selinux
+  block:
+    - name: Set SELinux to disabled in config
+      ansible.builtin.lineinfile:
+        path: /etc/selinux/config
+        regexp: "^SELINUX="
+        line: "SELINUX=disabled"
+
+    - name: Set SELinux to permissive at runtime
+      ansible.builtin.command: setenforce 0
+      register: setenforce_result
+      changed_when: setenforce_result.rc == 0
+      failed_when: false
+
+- name: Configure NSSwitch
+  ansible.builtin.lineinfile:
+    path: "{{ linux_joindomain_nsswitch_conf_path }}"
+    regexp: "{{ item.regexp }}"
+    line: "{{ item.line }}"
+    backup: yes
+  loop:
+    - { regexp: "^passwd:", line: "passwd:     files sss" }
+    - { regexp: "^group:", line: "group:      files sss" }
+    - { regexp: "^shadow:", line: "shadow:     files sss" }
+    - { regexp: "^sudoers:", line: "sudoers:    files sss" }
+  notify: restart sssd
+  tags:
+    - configure
+    - sssd
+
+- name: Configure PAM for automatic home directory creation (RHEL family)
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    line: "session optional pam_oddjob_mkhomedir.so skel=/etc/skel umask=0022"
+    insertafter: "session.*pam_unix.so"
+  loop:
+    - "{{ linux_joindomain_pam_system_auth_path }}"
+    - "{{ linux_joindomain_pam_password_auth_path }}"
+  when: ansible_facts['os_family'] == "RedHat"
+  notify: restart sssd
+  tags:
+    - configure
+    - pam
+
+- name: Configure PAM for automatic home directory creation (Debian family)
+  ansible.builtin.lineinfile:
+    path: "{{ linux_joindomain_pam_common_session_path }}"
+    line: "session optional pam_mkhomedir.so skel=/etc/skel umask=0022"
+    insertafter: "session.*pam_unix.so"
+  when: ansible_facts['os_family'] == "Debian"
+  notify: restart sssd
+  tags:
+    - configure
+    - pam
+
+- name: Enable and start required services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: yes
+    state: started
+  loop: "{{ linux_joindomain_services }}"
+  tags:
+    - configure
+    - services
+
+- name: Flush handlers
+  ansible.builtin.meta: flush_handlers
+  tags:
+    - always
+
+- name: Verify domain join status
+  ansible.builtin.command: realm list
+  register: realm_verify
+  changed_when: false
+  failed_when: false
+  tags:
+    - join
+    - test
+
+- name: Display join status
+  ansible.builtin.debug:
+    msg: |
+      Domain join status:
+      {% if linux_joindomain_domain_name in realm_verify.stdout %}
+      ✓ Successfully joined to domain: {{ linux_joindomain_domain_name }}
+      {% else %}
+      ✗ Domain join verification failed - domain not found in realm list
+      {% endif %}
+
+      Realm information:
+      {{ realm_verify.stdout | default('No realm information available') }}
+  tags:
+    - join
+    - test
+
+- name: Fail if domain join was not successful
+  ansible.builtin.fail:
+    msg: |
+      Domain join verification failed!
+      The server is not joined to domain: {{ linux_joindomain_domain_name }}
+      This may indicate that:
+      - Domain join credentials were incorrect
+      - Network connectivity to domain controllers is unavailable
+      - DNS configuration is incorrect
+      Run 'realm list' manually to check domain status
+  when:
+    - join_result is defined
+    - join_result is changed
+    - linux_joindomain_domain_name not in realm_verify.stdout
+  tags:
+    - join
+    - test
+
+- name: Create AD groups
+  when:
+    - linux_joindomain_ad_manage_user | length > 0
+    - linux_joindomain_ad_manage_password | length > 0
+  tags:
+    - configure
+    - ad_group
+  block:
+    - name: Ensure _ADM group in AD exists
+      vars:
+        ansible_shell_type: cmd
+        ansible_user: "{{ hostvars[inventory_hostname].linux_joindomain_ad_manage_user }}"
+        ansible_password: "{{ hostvars[inventory_hostname].linux_joindomain_ad_manage_password }}"
+      microsoft.ad.group:
+        name: "{{ linux_joindomain_ldap_group_name }}"
+        description: "{{ linux_joindomain_ldap_group_description }}"
+        scope: "Global"
+        category: "Security"
+        domain_username: "{{ hostvars[inventory_hostname].linux_joindomain_ad_manage_user }}"
+        domain_password: "{{ hostvars[inventory_hostname].linux_joindomain_ad_manage_password }}"
+        path: "{{ linux_joindomain_ldap_path }}"
+        state: present
+      delegate_to: "{{ linux_joindomain_ad_manage_node }}"
+      become: false
+      no_log: true
+      throttle: 5
+      register: ad_group_result
+
+    - name: Debug AD group result
+      ansible.builtin.debug:
+        var: ad_group_result
+      when: ansible_verbosity >= 2
+
+    - name: Ensure _Reboot group in AD exists
+      vars:
+        ansible_shell_type: cmd
+        ansible_user: "{{ hostvars[inventory_hostname].linux_joindomain_ad_manage_user }}"
+        ansible_password: "{{ hostvars[inventory_hostname].linux_joindomain_ad_manage_password }}"
+      microsoft.ad.group:
+        name: "{{ linux_joindomain_reboot_group_name }}"
+        description: "{{ linux_joindomain_reboot_group_description }}"
+        scope: "Global"
+        category: "Security"
+        domain_username: "{{ hostvars[inventory_hostname].linux_joindomain_ad_manage_user }}"
+        domain_password: "{{ hostvars[inventory_hostname].linux_joindomain_ad_manage_password }}"
+        path: "{{ linux_joindomain_ldap_path }}"
+        state: present
+      delegate_to: "{{ linux_joindomain_ad_manage_node }}"
+      become: false
+      no_log: true
+      throttle: 5
+      register: ad_reboot_group_result
+      when:
+        - linux_joindomain_configure_reboot_group | bool
+        - linux_joindomain_ad_manage_user | length > 0
+        - linux_joindomain_ad_manage_password | length > 0
+
+    - name: Debug AD Reboot group result
+      ansible.builtin.debug:
+        var: ad_reboot_group_result
+      when:
+        - linux_joindomain_configure_reboot_group | bool
+        - ansible_verbosity >= 2
+  rescue:
+    - name: Log AD group creation failure
+      ansible.builtin.debug:
+        msg: >-
+          AD group creation failed. This does not affect domain join or local configuration.
+          Check AD management credentials and connectivity to {{ linux_joindomain_ad_manage_node }}.
+    - name: Fail AD group creation
+      ansible.builtin.fail:
+        msg: "AD group creation failed. Check AD management credentials and connectivity to {{ linux_joindomain_ad_manage_node }}."
+
+- name: Configure sudoers for AD groups
+  ansible.builtin.template:
+    src: sudoers_admins.j2
+    dest: "{{ linux_joindomain_sudoers_file }}"
+    mode: "0440"
+    owner: root
+    group: root
+    backup: yes
+    validate: "visudo -cf %s"
+  when: linux_joindomain_configure_sudoers | bool
+  tags:
+    - configure
+    - sudoers
+
+- name: Reboot system if requested
+  ansible.builtin.reboot:
+    msg: "Rebooting after AD domain join"
+    reboot_timeout: 300
+  when: linux_joindomain_reboot_after_join | bool
+  tags:
+    - join
+    - reboot

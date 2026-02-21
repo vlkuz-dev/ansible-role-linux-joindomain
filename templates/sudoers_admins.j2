@@ -1,0 +1,20 @@
+# {{ ansible_managed }}
+
+# AD Security Groups and admin entries
+{% for entry in linux_joindomain_sudoers_entries %}
+{{ entry }}
+{% endfor %}
+
+{% if linux_joindomain_configure_reboot_group | default(false) | bool %}
+# Host-specific reboot-only group (restricted commands)
+{% for command in linux_joindomain_reboot_allowed_commands %}
+%{{ linux_joindomain_reboot_group_name | lower }} ALL=(ALL) NOPASSWD: {{ command }}
+{% endfor %}
+{% endif %}
+
+{% if linux_joindomain_sudoers_custom_rules is defined %}
+# Additional custom rules
+{% for rule in linux_joindomain_sudoers_custom_rules %}
+{{ rule }}
+{% endfor %}
+{% endif %}

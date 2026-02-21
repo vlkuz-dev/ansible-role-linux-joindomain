@@ -1,0 +1,20 @@
+---
+- name: Converge
+  hosts: all
+  become: true
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  roles:
+    - role: linux_joindomain
+      vars:
+        linux_joindomain_domain_name: "test.example.com"
+        linux_joindomain_username: "testjoinuser"
+        linux_joindomain_password: "TestPassword123!"
+        linux_joindomain_ad_manage_user: ""
+        linux_joindomain_ad_manage_password: ""
+        linux_joindomain_configure_reboot_group: false
+        linux_joindomain_backup_configs: false
+        linux_joindomain_configure_dns: false
+        linux_joindomain_reboot_after_join: false
+        linux_joindomain_dnf_disable_extra_repos: false
+        linux_joindomain_configure_sudoers: true

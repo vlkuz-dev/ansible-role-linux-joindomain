@@ -1,0 +1,40 @@
+# {{ ansible_managed }}
+
+[sssd]
+domains = {{ linux_joindomain_domain_name }}
+config_file_version = {{ linux_joindomain_sssd_config_file_version }}
+services = {{ linux_joindomain_sssd_services }}
+
+[domain/{{ linux_joindomain_domain_name }}]
+default_shell = {{ linux_joindomain_sssd_default_shell }}
+krb5_store_password_if_offline = {{ linux_joindomain_sssd_krb5_store_password_if_offline | lower }}
+cache_credentials = {{ linux_joindomain_sssd_cache_credentials | lower }}
+krb5_realm = {{ linux_joindomain_domain_realm }}
+realmd_tags = manages-system joined-with-adcli
+id_provider = ad
+fallback_homedir = {{ linux_joindomain_sssd_fallback_homedir }}
+ad_domain = {{ linux_joindomain_domain_name }}
+use_fully_qualified_names = {{ linux_joindomain_sssd_use_fully_qualified_names | lower }}
+ldap_id_mapping = {{ linux_joindomain_sssd_ldap_id_mapping | lower }}
+#access_provider = ad
+ldap_user_extra_attrs = {{ linux_joindomain_sssd_ldap_user_extra_attrs }}
+ldap_user_ssh_public_key = {{ linux_joindomain_sssd_ldap_user_ssh_public_key }}
+ldap_user_uid_number = {{ linux_joindomain_sssd_ldap_user_uid_number }}
+ldap_user_gid_number = {{ linux_joindomain_sssd_ldap_user_gid_number }}
+ldap_group_gid_number = {{ linux_joindomain_sssd_ldap_group_gid_number }}
+ldap_group_search_base = {{ linux_joindomain_sssd_ldap_group_search_base }}
+ldap_user_search_filter = (|
+{%- for group in linux_joindomain_allowed_ad_groups %}
+(memberOf:1.2.840.113556.1.4.1941:=CN={{ group }},{{ linux_joindomain_ldap_groups_ou }},{{ linux_joindomain_ldap_base_dn }})
+{%- endfor -%}
+)
+ldap_group_nesting_level = {{ linux_joindomain_sssd_ldap_group_nesting_level }}
+ad_hostname = {{ inventory_hostname }}.{{ linux_joindomain_domain_name }}
+dyndns_update = {{ linux_joindomain_sssd_dyndns_update | lower }}
+dyndns_refresh_interval = {{ linux_joindomain_sssd_dyndns_refresh_interval }}
+dyndns_update_ptr = {{ linux_joindomain_sssd_dyndns_update_ptr | lower }}
+dyndns_ttl = {{ linux_joindomain_sssd_dyndns_ttl }}
+entry_cache_timeout = {{ linux_joindomain_sssd_entry_cache_timeout }}
+
+[pam]
+offline_credentials_expiration = {{ linux_joindomain_sssd_offline_credentials_expiration }}

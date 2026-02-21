@@ -1,0 +1,28 @@
+---
+# Handlers for AD join role
+
+- name: Restart sssd
+  ansible.builtin.systemd:
+    name: sssd
+    state: restarted
+  listen: restart sssd
+
+- name: Restart realmd
+  ansible.builtin.systemd:
+    name: realmd
+    state: restarted
+  listen: restart realmd
+
+- name: Restart oddjobd
+  ansible.builtin.systemd:
+    name: oddjobd
+    state: restarted
+  when: ansible_facts['os_family'] == "RedHat"
+  listen: restart oddjobd
+
+- name: Clear sssd cache
+  ansible.builtin.command: sss_cache -E
+  register: sss_cache_result
+  changed_when: false
+  failed_when: false
+  listen: restart sssd

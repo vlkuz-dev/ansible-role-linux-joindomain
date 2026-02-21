@@ -1,0 +1,7 @@
+---
+skip_list:
+  - risky-shell-pipe
+  - meta-no-tags
+
+mock_roles:
+  - linux_joindomain
